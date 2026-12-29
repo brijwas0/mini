@@ -150,9 +150,13 @@ class Assistant(
                         .getJSONArray("candidates").getJSONObject(0)
                         .getJSONObject("content").getJSONArray("parts")
                     (0 until parts.length()).joinToString("") { parts.getJSONObject(it).optString("text") }
-                } else "Gemini error ${c.responseCode}. Please check your API key."
+                } else {
+                    val raw = c.errorStream?.bufferedReader()?.readText().orEmpty()
+                    val detail = runCatching { JSONObject(raw).getJSONObject("error").getString("message") }.getOrDefault("")
+                    "Gemini error ${c.responseCode}. ${detail.take(200)}"
+                }
             } catch (e: Exception) {
-                "I couldn't reach Gemini"
+                "I couldn't reach Gemini. ${e.javaClass.simpleName}"
             }
             Handler(Looper.getMainLooper()).post { say(reply) }
         }.start()
