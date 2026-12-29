@@ -7,10 +7,11 @@ android {
     compileSdk 35
     defaultConfig {
         applicationId 'com.garood.mini'
-        minSdk 24
+        minSdk 26
         targetSdk 35
         versionCode 1
-        versionName '1.0'
+        versionName '2.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -18,3 +19,27 @@ android {
     }
     kotlinOptions { jvmTarget = '17' }
 }
+
+dependencies {
+    implementation 'net.java.dev.jna:jna:5.13.0@aar'
+    implementation('com.alphacephei:vosk-android:0.3.47') { transitive = false }
+}
+
+// Downloads the free offline speech model used to hear "Hey Mini"
+tasks.register('fetchModel') {
+    doLast {
+        def out = file('src/main/assets/model-en')
+        if (new File(out, 'uuid').exists()) return
+        def zip = layout.buildDirectory.file('model.zip').get().asFile
+        zip.parentFile.mkdirs()
+        ant.get(src: 'https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip', dest: zip)
+        copy {
+            from zipTree(zip)
+            into out
+            eachFile { relativePath = new RelativePath(true, relativePath.segments.drop(1)) }
+            includeEmptyDirs = false
+        }
+        new File(out, 'uuid').text = 'en-in-0.4'
+    }
+}
+preBuild.dependsOn 'fetchModel'
