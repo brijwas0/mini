@@ -130,6 +130,19 @@ class MainActivity : Activity() {
         }, 24)
 
         val prefs = getSharedPreferences("mini", MODE_PRIVATE)
+        page.place(label("Change voice", 16f).apply {
+            background = rounded(card, 24)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setOnClickListener {
+                val voices = miniVoices(tts)
+                if (voices.isEmpty()) say("No other voices found on this phone")
+                else {
+                    val next = (voices.indexOfFirst { it.name == prefs.getString("voice", null) } + 1) % voices.size
+                    prefs.edit().putString("voice", voices[next].name).apply()
+                    say("Hi, I'm Mini. This is voice ${next + 1} of ${voices.size}")
+                }
+            }
+        }, 16)
         val keyBox = EditText(this).apply {
             hint = "Paste Gemini API key"
             setHintTextColor(soft)
@@ -202,6 +215,7 @@ class MainActivity : Activity() {
 
     private fun say(message: String) {
         output.text = message
+        applyVoice(this, tts)
         tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "mini")
     }
 

@@ -31,6 +31,9 @@ import java.util.Date
 import java.util.Locale
 
 import android.content.Context
+import android.app.AppOpsManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.ContextWrapper
 import android.os.Handler
 import android.os.Looper
@@ -40,6 +43,42 @@ class Assistant(
     private val say: (String) -> Unit,
     private val status: (String) -> Unit
 ) : ContextWrapper(base) {
+    private var request = 0
+
+    // Drops the answer of a Gemini request that was interrupted
+    fun cancel() { request++ }
+
+    private fun closeApp(name: String) {
+        if (name.isBlank()) return say("Which app?")
+        val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val apps = packageManager.queryIntentActivities(main, 0)
+            .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+        val app = apps.firstOrNull { it.first.equals(name, true) }
+            ?: apps.firstOrNull { it.first.contains(name, true) }
+            ?: return say("I couldn't find $name")
+
+        @Suppress("DEPRECATION")
+        val mode = getSystemService(AppOpsManager::class.java)
+            .checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), packageName)
+        if (mode != AppOpsManager.MODE_ALLOWED) {
+            say("Please allow usage access for Mini")
+            startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        val events = getSystemService(UsageStatsManager::class.java).queryEvents(now - 86_400_000, now)
+        val event = UsageEvents.Event()
+        var onScreen: String? = null
+        while (events.hasNextEvent()) {
+            events.getNextEvent(event)
+            @Suppress("DEPRECATION")
+            if (event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) onScreen = event.packageName
+        }
+        if (onScreen != app.second) return say("${app.first} isn't even open")
+        startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+        say("Closing ${app.first}")
+    }
     override fun startActivity(intent: Intent) {
         super.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
@@ -54,7 +93,8 @@ class Assistant(
             has(cmd, "call") -> call(strip(cmd, "call|karo|kar|ko|please|mini"))
             has(cmd, "search") -> search(cmd.substringAfter("search").trim())
             has(cmd, "torch|flashlight") -> torch(!has(cmd, "off|band|bandh"))
-            has(cmd, "open|kholo") -> openApp(strip(cmd, "open|kholo|please|mini|app"))
+            has(cmd, "close|band") -> closeApp(strip(cmd, "close|band|karo|kar|please|mini|app"))
+            has(cmd, "open|opne|kholo") -> openApp(strip(cmd, "open|opne|kholo|please|mini|app"))
             has(cmd, "time|baje") && !has(cmd, "of|when|kab") -> say("It's " + SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date()))
             has(cmd, "date|tarikh") && !has(cmd, "of|when|kab") -> say("Today is " + SimpleDateFormat("EEEE, d MMMM yyyy", Locale.ENGLISH).format(Date()))
             else -> askGemini(cmd)
@@ -129,18 +169,19 @@ class Assistant(
         if (!isOnline()) return say("Internet not connected. Please turn it on.")
         val key = getSharedPreferences("mini", MODE_PRIVATE).getString("key", null)
             ?: return say("Please save your Gemini API key first")
-        status("Thinking...")
+        status("Thinking... tap or say Hey Mini to interrupt")
+        val id = ++request
         val today = SimpleDateFormat("d MMMM yyyy", Locale.ENGLISH).format(Date())
         Thread {
             val reply = try {
                 val prompt = "Today is $today. Answer briefly in plain text: $question"
                 val body = JSONObject().put("contents", JSONArray().put(
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-                val c = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent")
+                val c = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                     .openConnection() as HttpURLConnection
                 c.requestMethod = "POST"
-                c.connectTimeout = 15000
-                c.readTimeout = 30000
+                c.connectTimeout = 20000
+                c.readTimeout = 60000
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
                 c.setRequestProperty("x-goog-api-key", key)
@@ -158,7 +199,7 @@ class Assistant(
             } catch (e: Exception) {
                 "I couldn't reach Gemini. ${e.javaClass.simpleName}"
             }
-            Handler(Looper.getMainLooper()).post { say(reply) }
+            Handler(Looper.getMainLooper()).post { if (id == request) say(reply) }
         }.start()
     }
 
@@ -167,4 +208,17 @@ class Assistant(
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
+}
+
+// Offline English (India) voices, or any offline English voice if there are none
+fun miniVoices(tts: android.speech.tts.TextToSpeech): List<android.speech.tts.Voice> {
+    val english = runCatching { tts.voices.orEmpty() }.getOrDefault(emptySet())
+        .filter { it.locale.language == "en" && !it.isNetworkConnectionRequired }
+        .sortedBy { it.name }
+    return english.filter { it.locale.country == "IN" }.ifEmpty { english }
+}
+
+fun applyVoice(context: Context, tts: android.speech.tts.TextToSpeech) {
+    val name = context.getSharedPreferences("mini", Context.MODE_PRIVATE).getString("voice", null) ?: return
+    miniVoices(tts).firstOrNull { it.name == name }?.let { tts.voice = it }
 }

@@ -41,12 +41,13 @@ class WakeService : Service(), RecognitionListener {
     private var speech: SpeechService? = null
     private var alive = true
     private var busy = false
+    private var thinking = false
     private var listener: SpeechRecognizer? = null
     private var panel: TextView? = null
     private val handler = Handler(Looper.getMainLooper())
     private val done = Runnable { finishCommand() }
     private lateinit var tts: TextToSpeech
-    private val assistant by lazy { Assistant(this, ::say) { show(it, THINKING) } }
+    private val assistant by lazy { Assistant(this, ::say) { show(it, THINKING); thinking = true; startWakeMic() } }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,8 +83,12 @@ class WakeService : Service(), RecognitionListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 
     fun resume() {
+        if (!appVisible && !busy) startWakeMic()
+    }
+
+    private fun startWakeMic() {
         val m = model ?: return
-        if (appVisible || busy || speech != null) return
+        if (speech != null) return
         try {
             val r = Recognizer(m, 16000f, "[\"hey mini\", \"[unk]\"]")
             recognizer = r
@@ -101,10 +106,22 @@ class WakeService : Service(), RecognitionListener {
 
     override fun onResult(hypothesis: String?) {
         if (hypothesis?.contains("hey mini") != true || appVisible) return
+        if (busy && !thinking) return
+        startCommand()
+    }
+
+    // Also used to interrupt: drops whatever Mini was doing and listens again
+    private fun startCommand() {
         pause()
+        assistant.cancel()
+        thinking = false
+        tts.stop()
+        listener?.destroy()
+        listener = null
+        handler.removeCallbacksAndMessages(null)
         busy = true
         show("Mini is listening...", LISTENING)
-        handler.postDelayed(done, 45000)
+        handler.postDelayed(done, 100000)
         handler.postDelayed({ listenForCommand() }, 300)
     }
 
@@ -147,6 +164,14 @@ class WakeService : Service(), RecognitionListener {
             p.gravity = Gravity.BOTTOM
             getSystemService(WindowManager::class.java).addView(this, p)
             panel = this
+            setOnClickListener { startCommand() }
+            alpha = 0f
+            post {
+                translationY = height.toFloat()
+                alpha = 1f
+                animate().translationY(0f).setDuration(280)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            }
         }
         view.text = message
         view.setBackgroundColor(color)
@@ -154,16 +179,26 @@ class WakeService : Service(), RecognitionListener {
 
     private fun say(message: String) {
         if (!busy) return
+        thinking = false
+        pause()
         show(message, SPEAKING)
+        applyVoice(this, tts)
         tts.speak(message, TextToSpeech.QUEUE_FLUSH, null, "mini")
     }
 
     private fun clearCommand() {
         busy = false
+        thinking = false
+        assistant.cancel()
+        pause()
         handler.removeCallbacksAndMessages(null)
         listener?.destroy()
         listener = null
-        panel?.let { getSystemService(WindowManager::class.java).removeView(it) }
+        panel?.let { old ->
+            old.setOnClickListener(null)
+            old.animate().translationY(old.height.toFloat()).setDuration(220)
+                .withEndAction { getSystemService(WindowManager::class.java).removeView(old) }.start()
+        }
         panel = null
     }
 
