@@ -31,7 +31,7 @@ class WakeService : Service(), RecognitionListener {
     companion object {
         var instance: WakeService? = null
         var appVisible = false
-        private val LISTENING = Color.rgb(25, 118, 210)  // blue
+        private val LISTENING = Color.rgb(18, 170, 252)  // blue
         private val THINKING = Color.rgb(230, 115, 0)    // orange
         private val SPEAKING = Color.rgb(46, 125, 50)    // green
     }
@@ -174,7 +174,11 @@ class WakeService : Service(), RecognitionListener {
             }
         }
         view.text = message
-        view.setBackgroundColor(color)
+        view.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color)
+            val r = 28 * resources.displayMetrics.density
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        }
     }
 
     private fun say(message: String) {

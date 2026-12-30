@@ -39,18 +39,19 @@ class MainActivity : Activity() {
     private lateinit var tts: TextToSpeech
     private lateinit var output: TextView
     private var recognizing = false
+    private var showIntro = true
     private val assistant by lazy { Assistant(this, ::say) { output.text = it } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        showIntro = savedInstanceState == null
         buildScreen()
         tts = TextToSpeech(this) {
             if (it == TextToSpeech.SUCCESS) {
                 tts.language = Locale("en", "IN")
             }
         }
-        requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE,
-            Manifest.permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"), 1)
+        if (!showIntro) askPermissions()
     }
 
     override fun onStart() {
@@ -79,41 +80,36 @@ class MainActivity : Activity() {
         addView(view, LinearLayout.LayoutParams(w, h).apply { topMargin = dp(top) })
 
     private fun buildScreen() {
-        val night = Color.parseColor("#1E1B3A")
-        val card = Color.parseColor("#2C2854")
-        val soft = Color.parseColor("#B9B4E0")
+        val night = Color.BLACK
+        val card = Color.parseColor("#1A1A1D")
+        val soft = Color.parseColor("#8D8D95")
         window.statusBarColor = night
         window.navigationBarColor = night
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(24), dp(32), dp(24), dp(24))
+            setPadding(dp(20), dp(32), dp(20), dp(24))
         }
-        page.place(ImageView(this).apply { setImageResource(R.mipmap.ic_launcher) }, 0, dp(96), dp(96))
-        output = label("Hi, I'm Mini. What can I do?", 24f)
-        page.place(output, 20)
 
-        val talk = ImageView(this).apply {
-            setImageResource(android.R.drawable.ic_btn_speak_now)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            setPadding(dp(30), dp(30), dp(30), dp(30))
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#B794F6"), Color.parseColor("#7FB8F5"))).apply {
-                shape = GradientDrawable.OVAL
-            }
-            contentDescription = "Tap to speak"
+        // Header with the small mascot where the big one lands
+        val peek = FaceView(this)
+        page.place(label("Mini", 30f), 0)
+        page.place(peek, 4, dp(80), dp(46))
+        output = label("Hi, I'm Mini. What can I do?", 22f)
+        page.place(output, 20)
+        page.place(label("Tap to speak", 18f, Color.BLACK).apply {
+            background = rounded(Color.parseColor("#12AAFC"), 40)
+            setPadding(dp(16), dp(16), dp(16), dp(16))
             setOnClickListener { listen() }
-        }
-        page.place(talk, 32, dp(128), dp(128))
-        page.place(label("Tap to speak", 14f, soft), 8)
+        }, 12)
 
         for ((index, example) in listOf("What's the time", "Torch on", "When is Holi?").withIndex()) {
             page.place(label(example, 16f).apply {
-                background = rounded(card, 24)
-                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = rounded(card, 16)
+                setPadding(dp(16), dp(14), dp(16), dp(14))
                 setOnClickListener { assistant.handle(example.lowercase(Locale.ROOT)) }
-            }, if (index == 0) 32 else 10)
+            }, if (index == 0) 20 else 10)
         }
 
         page.place(Switch(this).apply {
@@ -172,11 +168,123 @@ class MainActivity : Activity() {
         page.place(keyArea, 0)
         page.place(label("Developed by Garood", 12f, soft), 24)
 
-        setContentView(ScrollView(this).apply {
-            isFillViewport = true
-            setBackgroundColor(night)
-            addView(page)
-        })
+        val root = android.widget.FrameLayout(this)
+        root.setBackgroundColor(night)
+        root.addView(ScrollView(this).apply { isFillViewport = true; addView(page) })
+        setContentView(root)
+        if (showIntro) addIntro(root, page, peek)
+    }
+
+    private fun addIntro(root: android.widget.FrameLayout, page: LinearLayout, peek: View) {
+        for (k in 0 until page.childCount) page.getChildAt(k).alpha = 0f
+
+        val hello = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.BLACK)
+            isClickable = true
+        }
+
+        fun sticker(value: String, fill: Int, tilt: Float, from: Float, top: Int, delay: Long) {
+            hello.place(label(value, 40f, Color.BLACK).apply {
+                typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.NORMAL)
+                setBackgroundColor(fill)
+                setPadding(dp(16), dp(2), dp(16), dp(6))
+                rotation = tilt
+                translationX = dp(500) * from
+                animate().translationX(0f).setStartDelay(delay).setDuration(600)
+                    .setInterpolator(android.view.animation.OvershootInterpolator()).start()
+            }, top, -2)
+        }
+        sticker("Hey there,", Color.parseColor("#12AAFC"), -4f, -1f, 56, 900L)
+        sticker("I'm Mini", Color.WHITE, 3f, 1f, 4, 1150L)
+
+        // The line that writes itself
+        val line = "Say it, and I'll do it."
+        val hand = label("", 22f, Color.parseColor("#8D8D95")).apply {
+            typeface = android.graphics.Typeface.create("casual", android.graphics.Typeface.NORMAL)
+        }
+        hello.place(hand, 24)
+        android.animation.ValueAnimator.ofInt(0, line.length).apply {
+            startDelay = 2000
+            duration = 1300
+            addUpdateListener { hand.text = line.substring(0, it.animatedValue as Int) }
+            start()
+        }
+
+        hello.addView(View(this), LinearLayout.LayoutParams(-1, 0, 1f))
+        val mascot = MascotView(this).apply {
+            translationY = dp(500).toFloat()
+            animate().translationY(0f).setStartDelay(150).setDuration(700)
+                .setInterpolator(android.view.animation.OvershootInterpolator(1.2f)).start()
+        }
+        hello.place(mascot, 0, -1, dp(304))
+        root.addView(hello)
+
+        mascot.setOnClickListener {
+            mascot.isEnabled = false
+            fly(root, mascot, peek) {
+                for (k in 0 until page.childCount) if (page.getChildAt(k) !== peek) page.getChildAt(k).apply {
+                    translationY = dp(22).toFloat()
+                    animate().alpha(1f).translationY(0f).setStartDelay(k * 110L).setDuration(450).start()
+                }
+            }
+            hello.animate().alpha(0f).setStartDelay(0).setDuration(450)
+                .withEndAction { root.removeView(hello); askPermissions() }.start()
+        }
+    }
+
+    // The mascot turns into a blob, floats up and lands in the header
+    private fun fly(root: android.widget.FrameLayout, from: View, to: View, landed: () -> Unit) {
+        fun box(v: View): FloatArray {
+            val a = IntArray(2)
+            val b = IntArray(2)
+            v.getLocationInWindow(a)
+            root.getLocationInWindow(b)
+            return floatArrayOf((a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat(), v.width.toFloat(), v.height.toFloat())
+        }
+        val start = box(from)
+        val end = box(to)
+        val mid = root.width / 2f
+        val frames = arrayOf(
+            start + dp(40).toFloat(),
+            floatArrayOf(mid - dp(90), start[1] - dp(60), dp(180).toFloat(), dp(180).toFloat(), dp(50).toFloat()),
+            floatArrayOf(mid - dp(70), root.height * .28f, dp(140).toFloat(), dp(140).toFloat(), dp(70).toFloat()),
+            end + dp(30).toFloat())
+        val times = floatArrayOf(0f, .4f, .62f, 1f)
+        val blob = FaceView(this)
+        root.addView(blob, android.widget.FrameLayout.LayoutParams(start[2].toInt(), start[3].toInt()))
+        from.visibility = View.INVISIBLE
+
+        fun move(t: Float) {
+            var k = 0
+            while (k < 2 && t > times[k + 1]) k++
+            val f = (t - times[k]) / (times[k + 1] - times[k])
+            val v = FloatArray(5) { frames[k][it] + (frames[k + 1][it] - frames[k][it]) * f }
+            blob.x = v[0]
+            blob.y = v[1]
+            blob.layoutParams = blob.layoutParams.apply { width = v[2].toInt(); height = v[3].toInt() }
+            blob.radius = v[4]
+        }
+        move(0f)
+        android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 1000
+            interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+            addUpdateListener { move(it.animatedValue as Float) }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    to.alpha = 1f
+                    root.removeView(blob)
+                }
+            })
+            start()
+        }
+        landed()
+    }
+
+    private fun askPermissions() {
+        requestPermissions(arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.CALL_PHONE,
+            Manifest.permission.RECORD_AUDIO, "android.permission.POST_NOTIFICATIONS"), 1)
     }
 
     private fun startWake(): Boolean {
